@@ -1,0 +1,9 @@
+{
+  "name": "dynamic-qr",
+  "version": "1.0.0",
+  "description": "Free, self-hosted dynamic QR code generator with scan tracking and play/pause.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

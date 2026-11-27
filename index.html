@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dynamic QR</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--ink:#12203a;--muted:#5b6882;--bg:#eef1f6;--panel:#fff;--line:#d9dfea;--blue:#2f5bff;--green:#0e8f63;--amber:#b86e00;--red:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.02em}
+.sub{color:var(--muted);margin:0 0 24px}
+form{display:grid;grid-template-columns:1fr 2fr auto;gap:8px;background:var(--panel);padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:24px}
+input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:6px;min-width:0;color:var(--ink)}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 12px;border-radius:6px}
+button:hover{border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.primary:hover{background:#1f45d6;border-color:#1f45d6}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+.row{display:flex;gap:16px;align-items:flex-start}
+.qr{flex:none;width:136px;height:136px;padding:6px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.qr img,.qr canvas{width:100%!important;height:100%!important}
+.info{flex:1;min-width:0}
+.name{font-weight:650;font-size:18px;margin:0}
+.dest{color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.counts{display:flex;gap:24px;margin:10px 0}
+.counts b{font-size:26px;display:block;line-height:1.1;letter-spacing:-.02em}
+.counts span{font-size:13px;color:var(--muted)}
+.toggle{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.toggle button{border:0;border-radius:0;padding:8px 16px;font-weight:600;color:var(--muted);background:transparent}
+.toggle button.on.play{background:var(--green);color:#fff}
+.toggle button.on.pause{background:var(--amber);color:#fff}
+.actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.actions button{font-size:14px;padding:6px 10px}
+.danger{color:var(--red)}
+.stats{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.bars{display:flex;align-items:flex-end;gap:2px;height:72px}
+.bars i{flex:1;background:var(--blue);min-height:2px;border-radius:2px 2px 0 0;opacity:.85}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:14px}
+.chips span{background:var(--bg);padding:2px 10px;border-radius:99px}
+.empty{text-align:center;color:var(--muted);padding:40px 0}
+#msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;display:none}
+@media(max-width:620px){form{grid-template-columns:1fr}.row{flex-direction:column}}
+@media(prefers-reduced-motion:no-preference){.bars i{transition:height .2s}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Dynamic QR</h1>
+  <p class="sub">Print the QR once. Change where it goes, pause it, and see scans any time.</p>
+
+  <form id="create">
+    <input id="name" placeholder="Name (e.g. Menu poster)" maxlength="80" required>
+    <input id="url" type="url" placeholder="https://example.com/destination" required>
+    <button class="primary">Create QR code</button>
+  </form>
+
+  <div id="list"></div>
+</main>
+<div id="msg" role="status"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let token = localStorage.getItem('adminToken') || '';
+const open = new Set();
+
+function toast(t){const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',2200)}
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, opts={}){
+  const res = await fetch('/api'+path,{...opts,headers:{'Content-Type':'application/json','x-admin-token':token}});
+  if(res.status===401){
+    token = prompt('Enter the admin token') || '';
+    localStorage.setItem('adminToken',token);
+    if(token) return api(path,opts);
+  }
+  const data = await res.json();
+  if(!res.ok) throw new Error(data.error||'Something went wrong');
+  return data;
+}
+
+const qrLink = id => location.origin + '/r/' + id;
+
+async function load(){
+  const codes = await api('/codes');
+  const list = $('#list');
+  if(!codes.length){ list.innerHTML = '<p class="empty">No QR codes yet. Create your first one above.</p>'; return; }
+  list.innerHTML = codes.map(c=>`
+    <article class="card" data-id="${c.id}">
+      <div class="row">
+        <div class="qr" id="qr-${c.id}"></div>
+        <div class="info">
+          <p class="name">${esc(c.name)}</p>
+          <div class="dest" title="${esc(c.url)}">Goes to ${esc(c.url)}</div>
+          <div class="counts"><div><b>${c.total}</b><span>scans</span></div><div><b>${c.unique}</b><span>unique visitors</span></div></div>
+          <div class="toggle" role="group" aria-label="Scanning state">
+            <button class="play ${c.active?'on':''}" data-a="play" aria-pressed="${c.active}">Play</button>
+            <button class="pause ${c.active?'':'on'}" data-a="pause" aria-pressed="${!c.active}">Pause</button>
+          </div>
+          <div class="actions">
+            <button data-a="edit">Change destination</button>
+            <button data-a="rename">Rename</button>
+            <button data-a="download">Download PNG</button>
+            <button data-a="copy">Copy link</button>
+            <button data-a="stats">${open.has(c.id)?'Hide stats':'Show stats'}</button>
+            <button data-a="delete" class="danger">Delete</button>
+          </div>
+        </div>
+      </div>
+      <div class="stats" id="stats-${c.id}" hidden></div>
+    </article>`).join('');
+  for(const c of codes){
+    if(window.QRCode) new QRCode($('#qr-'+c.id),{text:qrLink(c.id),width:512,height:512,correctLevel:QRCode.CorrectLevel.M});
+    if(open.has(c.id)) showStats(c.id);
+  }
+}
+
+async function showStats(id){
+  const s = await api(`/codes/${id}/stats`);
+  const max = Math.max(1,...s.daily.map(d=>d.count));
+  const el = $('#stats-'+id); el.hidden = false;
+  el.innerHTML = `<div class="bars" aria-label="Scans per day, last 30 days">${s.daily.map(d=>`<i title="${d.date}: ${d.count}" style="height:${d.count/max*100}%"></i>`).join('')}</div>
+    <div class="axis"><span>30 days ago</span><span>Today</span></div>
+    <div class="chips">${Object.entries(s.devices).map(([k,v])=>`<span>${k}: ${v}</span>`).join('')||'<span>No scans yet</span>'}
+    ${s.lastScan?`<span>Last scan: ${new Date(s.lastScan).toLocaleString()}</span>`:''}</div>`;
+}
+
+$('#create').addEventListener('submit', async e=>{
+  e.preventDefault();
+  try{
+    await api('/codes',{method:'POST',body:JSON.stringify({name:$('#name').value,url:$('#url').value})});
+    e.target.reset(); toast('QR code created'); load();
+  }catch(err){toast(err.message)}
+});
+
+$('#list').addEventListener('click', async e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  const id = b.closest('.card').dataset.id, a = b.dataset.a;
+  try{
+    if(a==='play'||a==='pause'){ await api('/codes/'+id,{method:'PATCH',body:JSON.stringify({active:a==='play'})}); toast(a==='play'?'Playing – scans redirect':'Paused – scans show a notice'); load(); }
+    if(a==='edit'){ const u=prompt('New destination URL'); if(u){ await api('/codes/'+id,{method:'PATCH',body:JSON.stringify({url:u})}); toast('Destination updated'); load(); } }
+    if(a==='rename'){ const n=prompt('New name'); if(n){ await api('/codes/'+id,{method:'PATCH',body:JSON.stringify({name:n})}); load(); } }
+    if(a==='copy'){ await navigator.clipboard.writeText(qrLink(id)); toast('Link copied'); }
+    if(a==='download'){ const q=$('#qr-'+id); const cv=q.querySelector('canvas'); const href=cv?cv.toDataURL('image/png'):q.querySelector('img').src; const l=document.createElement('a'); l.href=href; l.download='qr-'+id+'.png'; l.click(); }
+    if(a==='stats'){ open.has(id)?open.delete(id):open.add(id); load(); }
+    if(a==='delete' && confirm('Delete this QR code? Printed copies will stop working.')){ await api('/codes/'+id,{method:'DELETE'}); load(); }
+  }catch(err){toast(err.message)}
+});
+
+load().catch(err=>toast(err.message));
+</script>
+</body>
+</html>
